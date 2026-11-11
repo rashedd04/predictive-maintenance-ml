@@ -1,0 +1,826 @@
+---
+title: "Rapport Projet Machine Learning"
+author: "Ahmed Rashed et trois coéquipiers"
+date: "2026-02-19"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+---
+
+# Introduction
+
+Ce rapport est composé de différentes parties. Dans la première partie, on va analyser,
+comprendre et nettoyer la dataset. Dans la deuxième partie, on va définir et expliquer les
+différents modèles qu’on a utilisés et à la fin, on va comparer les résultats de ces modèles
+
+# Compréhension et nettoyage de données
+
+## Compréhension de données
+
+Notre dataset contient 10 000 lignes et 14 colonnes :
+
+— UDI : représente le numéro de la ligne.
+
+— Product ID : C’est l’identifiant du produit.
+
+— Type : Soit M ou L ou H.
+
+— AirTemperature : varie entre 295.3K et 304.5K.
+
+— ProcessTemperature : varie entre 305.7K et 313.8K.
+
+— RotationalSpeed : varie entre 1168 et 2886.
+
+— Torque : varie entre 8 et 76.6.
+
+— Toolwear : varie entre 0 et 253.
+
+— Machine Failure : 0 s’il n’y a pas de panne et 1 s’il y a une panne.
+
+— TWF, HDF, PWF, OSF, RNF : Type de panne.
+
+Le but du projet est de faire une prédiction et savoir si la machine va tomber en panne
+ou non.
+
+## Nettoyage de données
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE}
+library(ggplot2)
+library(caret)
+set.seed(0)
+# 1. Charger les données
+data <- read.csv("maintenance_predictive.csv")
+```
+
+Lors de la vérification des données, on a supprimé 18 lignes, où MachineFailure était
+indiqué comme 0 c’est à dire pas de panne alors que RNF (type de panne) était à 1 ,car
+ces données contradictoires pourraient fausser l’analyse
+
+```{r}
+# 2. Filtrage des lignes
+data_clean <- data[!(data$MachineFailure == 0 & data$RNF == 1), ]
+```
+
+Pour prédire le dysfonctionnement de la machine, on n’a pas besoin du Product ID et UDI car ils n’ont pas des liens directs qui agissent sur le fonctionnement de la machine : donc on a décidé de supprimer ces 2 colonnes.
+
+Aussi, on a décidé de supprimer la colonne “Type” pour ne pas biaiser nos modèles car on n’a pas une explication des valeurs de cette colonne c’est à dire on ne peut pas savoir si cette colonne est importante et a un rôle clé sur le fonctionnement de la machine.
+
+Pour les 5 types de panne, c’est pas logique de les inclure car elles indiquent déjà le type de panne que le modèle est censé prédire ou ne pas connaître à l’avance.
+
+Donc à la fin on va garder seulement AirTemperature, ProcessTemperature, RotationalSpeed, Torque, ToolWear et MachineFailure
+
+```{r}
+# 3. Sélection des colonnes
+cols_to_keep <- c("AirTemperature", "ProcessTemperature", "RotationalSpeed", 
+                  "Torque", "ToolWear", "MachineFailure")
+# On crée le tableau final avec uniquement ces colonnes
+data_final <- data_clean[ , cols_to_keep]
+
+# 4. Vérification
+print(dim(data_final))
+head(data_final)
+```
+→ Il nous reste à la fin 9982 lignes et 6 colonnes.
+
+
+## Préparation des données
+
+Après la compréhension et le nettoyage des données, on a fait :
+
+— La conversion de la colonne MachineFailure en facteur (à l’aide de la fonction as.factor) pour que “R” prenne en considération que ne sont pas des valeurs numériques et ce sont des valeurs catégorielles.
+
+```{r}
+data_final$MachineFailure <- as.factor(data_final$MachineFailure)
+```
+
+— Définir la valeur “1” comme une valeur de référence pour la colonne MachineFailure
+(à l’aide de la fonction relevel) c’est à dire dans les résultats de chaque modèle tout
+sera interprété par rapport à l’état "1" ( l’état de panne).
+
+```{r}
+data_final$MachineFailure <- relevel(data_final$MachineFailure, ref = "1")
+```
+
+— Partitionnement des données en deux sous ensembles : un ensemble d’entraînement qui représente 80% des données et on va l’utiliser pour construire le modèle et un ensemble de test qui représente les 20% restantes et utilisé pour l’évaluation finale du modèle.
+
+```{r}
+# split
+X<- data_final
+split_dataset <- function(X){
+index <- createDataPartition(X$MachineFailure, p = 0.8, list = FALSE)
+X_train <- X[index,]
+X_test <- X[-index,]
+return(list(X_train, X_test))}
+
+resultats <- split_dataset(X)
+X_train <- resultats[[1]]
+X_test  <- resultats[[2]]
+
+head(X_train)
+head(X_test)
+```
+
+— Normalisation des données puisque les variables ont des échelles différentes et pour
+que le résultat final ne soit pas influencé par les données qui ont des grandes valeurs.
+
+```{r}
+# scale
+scale_dataset <- function(X_train,X_test) {
+  preprocess_data <- preProcess(X_train,method = c("center", "scale"))
+  X_scaled_train <- predict(preprocess_data,X_train)
+  X_scaled_test <- predict (preprocess_data,X_test)
+  return(list(X_scaled_train,X_scaled_test,preprocess_data))
+}
+resultats_scaled <-scale_dataset(X_train,X_test)
+X_scaled_train <- resultats_scaled[[1]]
+X_scaled_test <- resultats_scaled[[2]]
+
+head(X_scaled_train)
+head(X_scaled_test)
+```
+
+## Équilibrage des données 
+
+Lors de la vérification des données, on a observé que dans l’ensemble d’entraînement, les machines qui ont tombé en panne ne représente que 3.5% (=272/7715), ce qui va biaiser notre modèle car on va avoir toujours un taux d’ “accuracy” très élevé donc ça va fausser la prédiction.
+
+```{r}
+table(X_scaled_train$MachineFailure)
+```
+
+Pour régler ce problème, nous avons appliqué la méthode de rééquilibrage SMOTE sur l’ensemble d’entraînement. SMOTE génère de nouvelles instances de la classe minoritaire. L’algorithme crée de nouveaux points "Panne" en interpolant entre des pannes existantes voisines.
+
+```{r,error=FALSE, message=FALSE}
+if(!require(smotefamily)) install.packages("smotefamily")
+library(smotefamily)
+set.seed(0)
+apply_smote <- function(train_data) {
+  # Séparer les variables explicatives (Features) et la cible (Target)
+ 
+  features <- train_data[, -ncol(train_data)]
+  target <- train_data[, ncol(train_data)]
+  
+  smote_obj <- SMOTE(X = features, target = target, K = 5, dup_size = 0)
+  
+
+  train_smote <- smote_obj$data
+  
+  
+  # La fonction SMOTE renomme souvent la colonne cible en "class", on remet "MachineFailure"
+  colnames(train_smote)[ncol(train_smote)] <- "MachineFailure"
+  
+  # SMOTE convertit souvent la cible en character ou numeric, on la remet en FACTOR
+  train_smote$MachineFailure <- as.factor(train_smote$MachineFailure)
+  
+  # Important : On s'assure que le niveau de référence est toujours "1" comme défini plus tôt
+  train_smote$MachineFailure <- relevel(train_smote$MachineFailure, ref = "1")
+  
+  return(train_smote)
+}
+
+
+X_train_balanced <- apply_smote(X_scaled_train)
+
+
+
+print("Distribution AVANT Smote :")
+print(table(X_scaled_train$MachineFailure))
+
+print("Distribution APRÈS Smote :")
+print(table(X_train_balanced$MachineFailure))
+```
+
+# Modélisation et Comparaison des Résultats
+
+## Liste des Modèles Utilisés
+
+Nous avons utilisé cinq modèles :
+
+— K-Nearest Neighbors (KNN) : Un modèle de classification qui regarde les k points les plus proches pour prédire si une machine va tomber en panne ou non.
+
+— Support Vector Machine (SVM) : Le SVM cherche à trouver l’hyperplan qui sépare au mieux les deux classes (0 : Pas de panne, 1 : Panne).
+
+— Random Forest (RF) : Un ensemble d’arbres de décision indépendants qui permet également d’identifier l’importance des variables. Chaque arbre est construit sur un échantillon aléatoire des données et pour la prédiction finale l’algorithme prend en considération les résultats de tous les arbres.
+
+— XGBoost : contrairement à random forest, cet algorithme n’utilise pas des arbres de décisions indépendants mais des arbres qui sont construits de manière séquentielle c’est à dire chaque nouvel arbre est conçu pour corriger les erreurs commises par les arbres précédents et à la fin on obtient un metric “erreur” qui est égale à 1-“accuracy” et le modèle final est la somme pondérée de tous les arbres
+
+— HistBoost (lightgbm) : c’est un modèle qui transforme les variables continues en histogrammes et au lieu de travailler sur chaque ligne (c’est à dire sur les 10 000 lignes) il travaille sur les groupes d’histogrammes qu’il a créé.
+
+
+## Optimisation des Modèles
+
+### La Validation Croisée (K-Fold Cross-Validation)
+
+Au lieu de tester le modèle une seule fois, nous avons utilisé une validation croisée à 10 plis (10-Fold CV), répétée 3 fois.
+
+```{r}
+ctrl <- trainControl(
+  method = "repeatedcv",
+  number = 10,
+  repeats = 3
+)
+```
+
+### Le Tuning des Hyperparamètres
+
+Pour chaque modèle, on a utilisé une recherche par grille pour tester les différents combinaisons des hyperparamètres.
+Pour le KNN, Nous avons testé différentes valeurs de K et aprés la fonction predict va rendre le meilleur hyperparamètre d'une manière automatique.
+
+Dans le cas du KNN, on a trouvé k=1 comme le meilleur hyperparamètre
+
+```{r}
+# KNN
+grid <- expand.grid(k = seq(1, 21, by = 2))
+
+# C. Entraînement du modèle
+set.seed(0) 
+knn_fit <- train(
+  MachineFailure ~ .,             # La cible en fonction de toutes les variables
+  data = X_train_balanced,        # On entraîne sur les données équilibrées (SMOTE)
+  method = "knn",                 # Algorithme K-Nearest Neighbors
+  trControl = ctrl,               # La validation croisée définie plus haut
+  tuneGrid = grid,                # La grille de recherche
+  metric = "Accuracy"             # Métrique pour choisir le meilleur k
+)
+
+
+print(knn_fit)
+
+# Visualisation de la performance en fonction de K
+plot(knn_fit, main = "Performance du modèle KNN selon le nombre de voisins (k)")
+
+
+knn_pred <- predict(knn_fit, newdata = X_scaled_test)
+
+saveRDS(knn_fit, "knn_model.rds")
+
+
+conf_matrix_knn <- confusionMatrix(knn_pred, X_scaled_test$MachineFailure, mode = "everything")
+
+print(conf_matrix_knn)
+
+```
+Pour SVM, on a ajusté le paramètre C et Sigma. On a trouvé que c=10 et sigma=0.5 sont les meilleures hyperparamètres
+
+```{r,message=FALSE,error=FALSE}
+# SVM  avec Tuning et Cross-Validation
+library(kernlab)
+
+# Grille d'hyperparamètres pour SVM Radial
+
+grid_svm <- expand.grid(
+  sigma = c(0.01, 0.05, 0.1, 0.5),
+  C = c(0.1, 1, 10)
+)
+
+
+# Entraînement du modèle
+set.seed(0)
+svm_fit <- train(
+  MachineFailure ~ .,
+  data = X_train_balanced,
+  method = "svmRadial",    
+  trControl = ctrl,
+  tuneGrid = grid_svm,
+  metric = "Accuracy"
+)
+
+# Analyse des résultats
+print(svm_fit)
+
+# Visualisation
+plot(svm_fit, main = "Performance SVM selon C et Sigma")
+
+saveRDS(svm_fit, "svm_model.rds")
+
+svm_pred <- predict(svm_fit, newdata = X_scaled_test)
+
+# Matrice de confusion
+conf_matrix_svm <- confusionMatrix(svm_pred, X_scaled_test$MachineFailure, mode = "everything")
+
+print(conf_matrix_svm)
+
+```
+
+Pour Random Forest, Nous avons optimisé le paramètre mtry, qui correspond au nombre de variables sélectionnées aléatoirement à chaque division de l’arbre. On a trouvé la valeur mtry =2 comme la meilleure hyperparamètre
+
+```{r,message=FALSE,error=FALSE}
+# Modélisation Random Forest avec Tuning et Cross-Validation
+
+if(!require(randomForest)) install.packages("randomForest")
+library(randomForest)
+
+
+grid_rf <- expand.grid(mtry = c(2, 3, 4, 5))
+
+
+# Entraînement du modèle
+set.seed(0)
+rf_fit <- train(
+  MachineFailure ~ ., 
+  data = X_train_balanced, 
+  method = "rf",             
+  trControl = ctrl, 
+  tuneGrid = grid_rf, 
+  metric = "Accuracy",
+  ntree = 500                # On fixe le nombre d'arbres à 500 (standard)
+)
+
+# Analyse des résultats
+print(rf_fit)
+plot(rf_fit, main = "Performance RF selon mtry")
+
+saveRDS(rf_fit, "rf_model.rds")
+
+# Prédiction sur les données de test réelles
+rf_pred <- predict(rf_fit, newdata = X_scaled_test)
+
+# Matrice de confusion
+conf_matrix_rf <- confusionMatrix(rf_pred, X_scaled_test$MachineFailure, mode = "everything")
+
+print(conf_matrix_rf)
+
+```
+
+Dans le modèle Random Forest le torque et la vitesse de rotation ce sont les features les plus importantes pour prédire la panne.
+
+```{r}
+# C'est la force du Random Forest : il peut nous dire QUOI cause les pannes.
+importance_rf <- varImp(rf_fit, scale = FALSE)
+print(importance_rf)
+plot(importance_rf, main = "Importance des variables - Random Forest")
+```
+
+
+Pour XGBoost, le tuning a porté sur la profondeur des arbres et le taux d’apprentissage.On a trouvé Profondeur desarbres = 6 et taux d'apprentissage = 0.1 comme meilleres hyperparamètres
+
+
+```{r,echo=FALSE,message=FALSE,error=FALSE}
+# XGBOOST
+library(xgboost)
+library(caret) 
+
+set.seed(0)
+
+# 1. Préparation des données (Correct pour XGBoost : 0 et 1 numériques)
+
+dtrain <- xgb.DMatrix(data = as.matrix(X_train_balanced[, -ncol(X_train_balanced)]), 
+                      label = as.numeric(as.character(X_train_balanced$MachineFailure)))
+
+dtest_matrix <- as.matrix(X_scaled_test[, -ncol(X_scaled_test)])
+dtest_label <- as.numeric(as.character(X_scaled_test$MachineFailure))
+
+# 2. Configuration de la Grille
+param_grid <- expand.grid(
+  max_depth = c(3, 6, 9),
+  eta = c(0.01, 0.1, 0.3),
+  subsample = 0.8,
+  colsample_bytree = 0.8
+)
+
+best_params <- list(max_depth = 3, eta = 0.1, subsample = 0.8, colsample_bytree = 0.8)
+best_accuracy <- 0
+best_nrounds <- 100 
+
+print(paste("Démarrage de l'optimisation sur", nrow(param_grid), "combinaisons..."))
+
+# 3. Boucle d'optimisation
+for(i in 1:nrow(param_grid)) {
+  
+  params <- list(
+    booster = "gbtree",
+    objective = "binary:logistic",
+    eval_metric = "error", #ici XGboost n'a pas accuracy comme metric mais error = 1- accuracy
+    max_depth = param_grid$max_depth[i],
+    eta = param_grid$eta[i],
+    subsample = param_grid$subsample[i],
+    colsample_bytree = param_grid$colsample_bytree[i]
+  )
+  
+  # Cross-Validation
+  cv_results <- xgb.cv(
+    params = params,
+    data = dtrain,
+    nrounds = 500,
+    nfold = 5,
+    early_stopping_rounds = 10,
+    verbose = 0
+  )
+  
+  min_error <- min(cv_results$evaluation_log$test_error_mean)
+  current_accuracy <- 1 - min_error
+  
+  current_nrounds <- cv_results$best_iteration
+  if(is.null(current_nrounds) || length(current_nrounds) == 0) {
+      current_nrounds <- nrow(cv_results$evaluation_log)
+  }
+  
+  if(current_accuracy > best_accuracy) {
+    best_accuracy <- current_accuracy
+    best_params <- params
+    best_nrounds <- current_nrounds 
+    
+    print(paste("--> Record Accuracy :", round(best_accuracy, 4), 
+                "| Rounds:", best_nrounds))
+  }
+}
+
+if(is.null(best_nrounds) || best_nrounds == 0) best_nrounds <- 100
+print(paste("Meilleur nombre de tours retenu :", best_nrounds))
+
+print("--- MEILLEURS HYPERPARAMÈTRES XGBOOST ---")
+# On affiche les valeurs stockées dans best_params et best_nrounds
+cat("Max Depth (Profondeur) :", best_params$max_depth, "\n")
+cat("Learning Rate (Eta)    :", best_params$eta, "\n")
+cat("Nombre de rounds (CV)  :", best_nrounds, "\n")
+cat("Meilleure Accuracy (CV):", round(best_accuracy, 4), "\n")
+
+# 4. Entraînement Final
+
+final_model <- xgb.train(
+  params = best_params,
+  data = dtrain,
+  nrounds = best_nrounds,
+  verbose = 0
+)
+
+final_model
+
+saveRDS(final_model, "XGB_model.rds")
+# 5. Prédiction et Matrice de Confusion 
+
+xgb_prob <- predict(final_model, dtest_matrix)
+
+# Conversion : Si > 0.5 alors 1, sinon 0
+pred_xgb <- ifelse(xgb_prob > 0.5, 1, 0)
+
+# IMPORTANT : Conversion en facteur avec les niveaux explicites
+pred_xgb_factor <- factor(pred_xgb, levels = c("0", "1"))
+ref_factor <- factor(dtest_label, levels = c("0", "1"))
+
+print("--- RÉSULTATS FINAUX (Accuracy sur Test Set) ---")
+
+# ICI : On force 'positive = "1"' pour que la Sensibilité concerne bien les pannes
+conf_matrix <- confusionMatrix(
+  data = pred_xgb_factor, 
+  reference = ref_factor, 
+  positive = "1",         
+  mode = "everything"
+)
+
+print(conf_matrix)
+
+```
+
+Dans le modèle XGBOOST, c’est aussi Torque et RotationalSpeed sont les plus importantes
+
+```{r}
+# Graphique d'importance
+importance <- xgb.importance(colnames(dtrain), model = final_model)
+xgb.plot.importance(importance, main = "Importances des variables")
+```
+
+Pour HistBoost,le tuning a porté sur le nombre des feuilles c'est à dire le nombre des nœuds finaux et le taux d’apprentissage et on a trouvé un nombre de feuilles = 31 et un taux d'apprentissage = 0.1 sont les meilleures hyperparamètres
+```{r,echo=FALSE,message=FALSE,error=FALSE}
+
+# HISTGRADIENTBOOSTING
+
+
+# INSTALLATION ET CHARGEMENT
+
+if(!require(lightgbm)) install.packages("lightgbm", repos = "https://cran.r-project.org")
+library(lightgbm)
+library(caret)
+
+set.seed(0)
+
+# PRÉPARATION DES DONNÉES (Format Spécifique LightGBM)
+# Il lui faut : 
+#   A. Une matrice numérique pour les variables (X)
+#   B. Un vecteur numérique 0/1 pour la cible (Y)
+
+print("Conversion des données au format LightGBM...")
+
+# Conversion de la CIBLE (Y) en 0 et 1
+y_train_vec <- ifelse(X_train_balanced$MachineFailure %in% c("Panne", "1"), 1, 0)
+y_test_vec  <- ifelse(X_scaled_test$MachineFailure %in% c("Panne", "1"), 1, 0)
+
+# Conversion des VARIABLES (X) en Matrice
+# On exclut la colonne cible
+x_train_mat <- as.matrix(X_train_balanced[, names(X_train_balanced) != "MachineFailure"])
+x_test_mat  <- as.matrix(X_scaled_test[, names(X_scaled_test) != "MachineFailure"])
+
+
+dtrain <- lgb.Dataset(data = x_train_mat, label = y_train_vec)
+dtest  <- lgb.Dataset(data = x_test_mat, label = y_test_vec)
+
+
+#  TUNING HYPERPARAMÈTRES (Recherche du meilleur modèle)
+
+
+grid_lgb <- expand.grid(
+  learning_rate = c(0.01, 0.05, 0.1),
+  num_leaves = c(15, 31, 63),      # Complexité de l'arbre
+  bagging_fraction = c(0.8, 1.0)   # % de données utilisées (pour éviter overfitting)
+)
+
+best_accuracy <- 0
+best_params <- list()
+best_iter <- 0
+
+print(paste("Démarrage de l'optimisation sur", nrow(grid_lgb), "combinaisons..."))
+
+for(i in 1:nrow(grid_lgb)) {
+  
+  # Configuration des paramètres pour ce tour de boucle
+  params <- list(
+    objective = "binary",
+    metric = "binary_error",       # On minimise l'erreur (= Maximiser Accuracy)
+    learning_rate = grid_lgb$learning_rate[i],
+    num_leaves = grid_lgb$num_leaves[i],
+    bagging_fraction = grid_lgb$bagging_fraction[i],
+    bagging_freq = 5,              # Fréquence du bagging
+    force_col_wise = TRUE,         # Optimisation CPU
+    verbose = -1                   # Silence
+  )
+  
+  # Cross-Validation
+  cv_results <- lgb.cv(
+    params = params,
+    data = dtrain,
+    nrounds = 200,                 # Nombre max d'arbres
+    nfold = 5,                     # 5 plis
+    early_stopping_rounds = 10,    # Arrêt si pas d'amélioration
+    verbose = -1,
+    stratified = TRUE
+  )
+  
+
+  # LightGBM renvoie "binary_error". Accuracy = 1 - Error.
+  min_error <- cv_results$best_score
+  current_acc <- 1 - min_error
+  
+  
+  if(current_acc > best_accuracy) {
+    best_accuracy <- current_acc
+    best_params <- params
+    best_iter <- cv_results$best_iter
+    
+    print(paste("--> Record Accuracy :", round(best_accuracy, 4), 
+                "| Leaves:", params$num_leaves, "| LR:", params$learning_rate))
+  }
+}
+
+print("--- Meilleurs paramètres retenus ---")
+print(best_params)
+
+
+# ENTRAÎNEMENT FINAL 
+
+print(paste("Entraînement final avec", best_iter, "arbres..."))
+
+final_histboost <- lgb.train(
+  params = best_params,
+  data = dtrain,
+  nrounds = best_iter,
+  verbose = -1
+)
+
+saveRDS(final_histboost, "Histboost_model.rds")
+
+# PRÉDICTION ET ÉVALUATION
+
+# Prédiction (Probabilités brutes entre 0 et 1)
+preds_prob <- predict(final_histboost, x_test_mat)
+
+# Conversion en Classes (Seuil 0.5)
+# Si prob > 0.5 alors 1 (Panne), sinon 0 (Normal)
+preds_class_num <- ifelse(preds_prob > 0.5, 1, 0)
+
+# Formatage propre pour la Matrice de Confusion
+# On convertit en facteurs "Panne"/"Normal" pour avoir une belle lecture
+pred_factor <- factor(ifelse(preds_class_num == 1, "Panne", "Normal"), 
+                      levels = c("Panne", "Normal"))
+
+ref_factor  <- factor(ifelse(y_test_vec == 1, "Panne", "Normal"), 
+                      levels = c("Panne", "Normal"))
+
+print("--- RÉSULTATS FINAUX : HistGradientBoosting (LightGBM) ---")
+
+conf_matrix_lgb <- confusionMatrix(
+  data = pred_factor, 
+  reference = ref_factor, 
+  positive = "Panne", 
+  mode = "everything"
+)
+
+print(conf_matrix_lgb)
+
+```
+
+## Évaluation et Analyse des Résultats
+
+Cette section présente l’évaluation finale sur l’ensemble de test (20% des données).
+Nous nous basons sur plusieurs métriques clés :
+— Accuracy : c’est la proportion des prédictions correctes sur toutes prédictions.
+— Précision : proportion des pannes réelles sur toutes les prédictions de panne.
+— Recall : capacité à détecter toutes les pannes réelles.
+— F1 Score : moyenne du Précision et du Recall.
+
+On a sauvegardé chaque modèle donc on peut l'utiliser maintenant sans avoir besoin de refaire tout l'apprentissage.
+
+```{r,echo=FALSE,message=FALSE,error=FALSE, results='hide'}
+set.seed(0)
+library(caret) 
+knn_model <- readRDS("knn_model.rds")
+svm_model <-readRDS("svm_model.rds")
+rf_model<- readRDS("rf_model.rds")
+XGB_model <- readRDS("XGB_model.rds")
+Histboost_model <- readRDS ("Histboost_model.rds")
+
+knn_pred <- predict(knn_model, X_scaled_test)
+knn_accuracy <- mean(knn_pred == X_scaled_test$MachineFailure)
+knn_accuracy
+conf_matrix_knn <- confusionMatrix(knn_pred, X_scaled_test$MachineFailure, mode = "everything")
+
+svm_pred <- predict(svm_model, X_scaled_test)
+svm_accuracy <- mean(svm_pred == X_scaled_test$MachineFailure)
+svm_accuracy
+conf_matrix_svm <- confusionMatrix(svm_pred, X_scaled_test$MachineFailure, mode = "everything")
+
+rf_pred <- predict(rf_model, X_scaled_test)
+rf_accuracy <- mean(rf_pred == X_scaled_test$MachineFailure)
+rf_accuracy
+conf_matrix_rf <- confusionMatrix(rf_pred, X_scaled_test$MachineFailure, mode = "everything")
+
+dtest_label <- as.numeric(as.character(X_scaled_test$MachineFailure))
+dtest_matrix <- as.matrix(X_scaled_test[, -ncol(X_scaled_test)])
+XGB_prob <- predict(XGB_model, dtest_matrix)
+XGB_pred <- ifelse(XGB_prob > 0.5, 1, 0)
+XGB_accuracy <- mean(XGB_pred == X_scaled_test$MachineFailure)
+XGB_accuracy
+pred_xgb_factor <- factor(XGB_pred, levels = c("0", "1"))
+ref_factor_XGB<- factor(dtest_label, levels = c("0", "1"))
+conf_matrix_XGB <- confusionMatrix(data = pred_xgb_factor, reference = ref_factor_XGB, positive = "1",         
+mode = "everything")
+
+library(lightgbm)
+x_test_mat  <- as.matrix(X_scaled_test[, names(X_scaled_test) != "MachineFailure"])
+y_test_vec  <- ifelse(X_scaled_test$MachineFailure %in% c("Panne", "1"), 1, 0)
+Hist_prob <- predict(Histboost_model, x_test_mat)
+Hist_pred <- ifelse(Hist_prob > 0.5, 1, 0)
+Histboost_accuracy <- mean(Hist_pred == X_scaled_test$MachineFailure)
+Histboost_accuracy
+predHist_factor <- factor(ifelse(Hist_pred == 1, "Panne", "Normal"), levels = c("Panne", "Normal"))
+refHist_factor  <- factor(ifelse(y_test_vec == 1, "Panne", "Normal"), levels = c("Panne", "Normal"))
+conf_matrix_lgb <- confusionMatrix(data = predHist_factor, reference = refHist_factor, positive = "Panne", mode = "everything"
+)
+```
+### Comparaison Globale des Performances
+
+Dans cette section, on va faire la comparasion des résultats de chaque modèle
+
+```{r,echo=FALSE,message=FALSE,error=FALSE}
+# Collecte des métriques complètes
+set.seed(0)
+comparaison_results <- data.frame(
+  Modele = c("KNN", "SVM", "Random Forest", "XGBoost", "HistBoost"),
+  Accuracy = c(
+    conf_matrix_knn$overall["Accuracy"],
+    conf_matrix_svm$overall["Accuracy"],
+    conf_matrix_rf$overall["Accuracy"],
+    conf_matrix_XGB$overall["Accuracy"], 
+    conf_matrix_lgb$overall["Accuracy"]
+  ),
+  Precision = c(
+    conf_matrix_knn$byClass["Precision"],
+    conf_matrix_svm$byClass["Precision"],
+    conf_matrix_rf$byClass["Precision"],
+    conf_matrix_XGB$byClass["Precision"],
+    conf_matrix_lgb$byClass["Precision"]
+  ),
+  Recall = c(
+    conf_matrix_knn$byClass["Recall"],
+    conf_matrix_svm$byClass["Recall"],
+    conf_matrix_rf$byClass["Recall"],
+    conf_matrix_XGB$byClass["Recall"],
+    conf_matrix_lgb$byClass["Recall"]
+  ),
+  F1 = c(
+    conf_matrix_knn$byClass["F1"],
+    conf_matrix_svm$byClass["F1"],
+    conf_matrix_rf$byClass["F1"],
+    conf_matrix_XGB$byClass["F1"],
+    conf_matrix_lgb$byClass["F1"]
+  )
+)
+
+# Nettoyage des noms de lignes pour plus de clarté
+rownames(comparaison_results) <- NULL
+
+# Affichage du tableau comparatif
+print("--- Tableau de Performance Global ---")
+print(comparaison_results)
+
+# Visualisation graphique groupée
+library(tidyr)
+library(ggplot2)
+
+# On passe en format long pour ggplot
+comparaison_long <- pivot_longer(comparaison_results, 
+                                 cols = c("Accuracy", "Precision", "Recall", "F1"), 
+                                 names_to = "Metrique", 
+                                 values_to = "Valeur")
+
+ggplot(comparaison_long, aes(x = Modele, y = Valeur, fill = Metrique)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  theme_minimal() +
+  scale_fill_brewer(palette = "Set2") +
+  labs(title = "Comparaison des Modèles de Maintenance Prédictive",
+       subtitle = "Analyse de l'équilibre entre Précision, Rappel et F1-Score",
+       y = "Score (0 à 1)", 
+       x = "Algorithme") +
+  geom_text(aes(label = round(Valeur, 3)), 
+            position = position_dodge(width = 0.9), 
+            vjust = -0.5, size = 3) +
+  ylim(0, 1.1)
+```
+### Interprétation des Métriques
+
+On peut remarquer à première vue que toutes les modèles ont une excellente accuracy mais cette métrique seule est trompeuse car dans la dataset originale on n’a pas beaucoup de panne donc forcément on va avoir une excellente accuracy.
+
+Le recall mesure la capacité du modèle à détecter toutes les pannes réelles. D’après, cette métrique on peut dire que le modèle KNN n’est pas un bon modèle puisqu’ il nous permet de détecter juste 59% des pannes tandis que HistBoost, Random Forest et XGboost nous aide à détecter plus que 80 % des pannes.
+
+La précision mesure la fiabilité de détection de panne c’est à dire elle se concentre sur la qualité des alertes positives. Pour le SVM et KNN, Ils ont une précision assez basse (entre 0.34 et 0.38) et cela signifie que moins de 40% de leurs prédictions de panne sont vraies.
+Pour Random Forest, il a une précision de 58% mais ce n’est pas la meilleure précision parmi tous les modèles.
+Pour XGBoost et HistBoost, ils ont des meilleures précisions.Ils atteignent une précision située entre ~ 0.6 et 0.64 c’est à dire plus de 6 prédictions sur 10 sont de vraies pannes.
+
+Le F1-Score fait la synthèse entre précision et rappel. On observe que les modèles de Boosting (XGBoost et HistBoost) surpassent nettement les autres méthodes (KNN et SVM).
+
+-> Les modèles XGBoost et HistBoost se sont révélés les plus performants, ils parviennent à capturer des interactions subtiles entre le Torque et la vitesse de rotation, identifiés comme les prédicteurs clés de panne.
+
+C'est pour cela on a voulu étudier de près ces deux features.
+
+
+# Analyse des 2 principales attiributs identifiés
+
+## Visualisation des zones de pannes
+
+```{r}
+
+ggplot(data_final, aes(x = RotationalSpeed, y = Torque, color = MachineFailure)) +
+  geom_point(alpha = 0.5) +
+  scale_color_manual(values = c("1" = "red", "0" = "blue")) +
+  labs(title = "Analyse des Pannes en Unités Réelles",
+       x = "Vitesse de Rotation (RPM)",
+       y = "Couple (Nm)") +
+  theme_minimal()
+```
+
+Ce graphique montre que si on a une vitesse de rotation qui dépasse 2250 RPM et un couple inférieur à 20 Nm cela contribut fortemement à avoir une panne machine.
+Aussi, Si on a une valeur de couple supèrieur à 60 Nm et une vitesse de rotation inférieur à 1500 RPM cela contribut fortement à avoir une panne machine.
+
+-> Donc c'est préférable d'avoir un couple entre (20 Nm ; 60 Nm) et une vitesse de rotation entre (1500 RPM ; 2250 RPM) Pour minimiser la probabilité qu'une machine tombe en panne.
+
+## Entraînement d'un modèle
+
+Dans cette section, on va entraîner le modèle RandomForest en se basant uniquement sur ces deux variables afin d'évaluer son performance.
+
+```{r}
+
+# Entraînement d'un modèle simplifié
+set.seed(0)
+rf_simple <- train(
+  MachineFailure ~ RotationalSpeed + Torque, 
+  data = X_train_balanced, 
+  method = "rf",             
+  trControl = ctrl, 
+   
+  metric = "Accuracy",
+  ntree = 500
+)
+rf_simple
+# Évaluation sur le set de test
+pred_simple <- predict(rf_simple, X_scaled_test)
+acc_simple <- mean(pred_simple == X_scaled_test$MachineFailure)
+
+
+print(paste("Accuracy du modèle simplifié (2 variables) :", round(acc_simple, 4)))
+
+conf_matrix_rf2 <- confusionMatrix(pred_simple, X_scaled_test$MachineFailure, mode = "everything")
+conf_matrix_rf2
+
+```
+
+## Analyse des résultats
+
+Bien qu'on a dit que les 2 features (Torque et vitesse de rotation) sont les 2 attributs les plus importants qui agissent directement sur la panne mais lorsqu'on a pris uniquement ces deux variables et on a essayé d'entraîner le modèle de Random Forest, les résultats étaient trop mauvais : la précison a beaucoup diminué de 58% jusqu'à 15% et le RandomForest qui a été un modèle plus au moins acceptables en lui comparant aux autres modèles, il est devenu un très mauvais modèle.
+
+
+# Conclusion
+
+L'étude comparative a démontré la supériorité des modèles de Boosting (XGBoost et HistBoost). Ces algorithmes offrent le meilleur compromis entre la détection des pannes réelles (Rappel > 80%) et la réduction des fausses alertes (Précision ~ 60-64%) contrairement aux modèles plus simples comme le KNN se sont révélés insuffisants.
+
+L'étude montre au début que la vitesse et le couple sont très importants pour surveiller la machine. Il y a un grand risque de panne si la vitesse dépasse 2250 RPM ou si le couple est trop fort, au-dessus de 60 Nm. Pour minimiser les pannes, il faut rester entre 1500 et 2250 RPM et garder un couple entre 20 et 60 Nm.
+Cependant, utiliser seulement ces deux indicateurs ne suffit pas puisque la précision du modèle tombe de 58% à 15%. Cela prouve que d'autres facteurs, comme la température ou ToolWear, sont aussi essentiels pour bien prédire les pannes.

@@ -1,0 +1,17 @@
+# R and RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+*.rds
+
+# Knit by-products
+*_cache/
+*_files/
+*.log
+*.tex
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
