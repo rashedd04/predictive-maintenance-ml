@@ -2,7 +2,7 @@
 
 Comparison of five classifiers that predict whether an industrial machine will fail, from five sensor readings. The best model, gradient boosting with LightGBM, catches 82% of failures on unseen data with 64% precision.
 
-Team machine-learning project at Grenoble INP – Génie Industriel (February 2026). The report is written in French.
+Team machine-learning project at Grenoble INP – Génie Industriel (February 2026).
 
 ## Data
 
