@@ -16,7 +16,7 @@ The data file was provided with the course. It matches the AI4I 2020 Predictive 
 2. **Split and scaling:** stratified 80/20 split; centring and scaling fitted on the training set only.
 3. **Class imbalance:** SMOTE oversampling of failures, applied to the training set only.
 4. **Models and tuning:** grid search with 10-fold cross-validation repeated 3 times (`caret`), or built-in cross-validation for the boosting libraries.
-5. **Evaluation:** accuracy, precision, recall and F1 on the untouched test set (1,995 machines, 67 failures).
+5. **Evaluation:** accuracy, precision, recall and F1  on the untouched test set (1,995 machines, 67 failures).
 
 | Model | Library | Selected hyperparameters |
 | --- | --- | --- |
